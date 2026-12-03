@@ -672,7 +672,7 @@ function render(){
       <dt>Объём</dt><dd>${p.qty} BTC (${usd(p.notional)})</dd><dt>Залог при ${s.leverage}x</dt><dd>${usd(p.margin)}</dd>
       <dt>Цель по прибыли</dt><dd class="pos">${usd(p.target_usd)} · ${f(p.target_pct,0)}% капитала</dd>
       <dt>Риск до стопа</dt><dd class="neg">${usd(p.risk_usd)} · ${f(p.risk_pct,1)}%</dd>
-      <dt>Трейлинг включается при</dt><dd>${f(p.activatePrice,1)} (+25% капитала)</dd>
+      <dt>Трейлинг включается при</dt><dd>${f(p.activatePrice,1)} (+${s.rules&&s.rules.system2?s.rules.system2.trail_activate_pct:''}% капитала, затем стоп снимается)</dd>
       <dt>Отставание трейлинга</dt><dd>${f(p.callbackRate,1)}%${p.callback_clamped?' <span class="neg">(ограничено Binance)</span>':''}</dd>
       <dt>Ликвидация ≈</dt><dd>${p.liq?f(p.liq,1):'нет при этом балансе'}</dd></dl>
       ${(p.notes||[]).map(n=>`<div class="note">${esc(n)}</div>`).join('')}
@@ -720,7 +720,8 @@ function render(){
       <dt>Отставание</dt><dd>${P2.callbackRate?f(P2.callbackRate,1)+'%':'—'}</dd>
       <dt>Состояние трейлинга</dt><dd>${!P2.activatePrice?'—':(dir>0?px>=P2.activatePrice:px<=P2.activatePrice)?'<span class="pos">включён — тянется за ценой</span>':'ждёт цены '+f(P2.activatePrice,1)+' ('+dist(px,P2.activatePrice)+')'}</dd>`:''}
       <dt>Ликвидация</dt><dd>${ps.liq?f(ps.liq,1):'—'}</dd></dl>
-      ${sl?'':'<div class="alert">На бирже нет стопа — позиция не защищена.</div>'}
+      ${s.auto_close?`<div class="alert">${esc(s.auto_close.reason)}</div>`:''}
+      ${sl?'':P2&&P2.stop_removed?'<div class="note">Трейлинг включён — стоп снят, позицию ведёт трейлинг с отставанием от цены.</div>':'<div class="alert">На бирже нет стопа — позиция не защищена.</div>'}
       ${P2&&!tr&&sl?'<div class="note">Трейлинга на бирже нет — позицию держат стоп и тейк.</div>':''}
       <button class="ghost" id="closeBtn">Закрыть по рынку</button>`;
     $('closeBtn').onclick=closePos;
