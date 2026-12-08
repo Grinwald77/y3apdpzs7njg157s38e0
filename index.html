@@ -96,6 +96,7 @@ th:first-child,td:first-child{text-align:left}
     <div id="flt" class="fl" style="display:none;margin-top:10px"><div style="display:flex;flex-wrap:wrap;gap:8px 12px;align-items:end">
       <label>Период<br><select id="fIv"><option value="">Все</option><option value="1m">1M</option><option value="15m">15M</option><option value="30m">30M</option><option value="1h">1H</option><option value="2h">2H</option><option value="4h">4H</option></select></label>
       <label>Сигнал / вход<br><select id="fSig"><option value="">Все</option><option value="early">ранний (Система 2)</option><option value="cross">пересечение (Система 2)</option><option value="market">по рынку (Система 1)</option><option value="retest">лимитка (Система 1)</option></select></label>
+      <label>Выход<br><select id="fExit"><option value="">Все</option><option value="live">как в торговле</option><option value="steps">шаги подтяжки</option></select></label>
       <label>Фильтр объёма<br><select id="fVol"><option value="">Все</option><option value="true">да</option><option value="false">нет</option></select></label>
       <label>Мин. сделок<br><input id="fN" type="number" min="0" step="1"></label>
       <label>Мин. % удачных<br><input id="fWin" type="number" min="0" max="100" step="1"></label>
@@ -329,25 +330,43 @@ function macdArr(C,fa,sl,sg){
 function backtest2(K,o){
   const H=K.map(x=>+x[2]),L=K.map(x=>+x[3]),C=K.map(x=>+x[4]),V=K.map(x=>+x[5]);
   const h=macdArr(C,o.fa,o.sl,o.sg),A=atrArr(H,L,C,14),FEE=0.0005,LEV=100;
-  const ST=o.step||10;let tg=0,tr=0,D=50,peak=50,dd=0,minD=50,trades=0,wins=0,streak=0,maxS=0,i=Math.max(o.sl+o.sg+2,22);
+  // o.step==='live' — выход как в торговле: тейк +цель, трейлинг Binance с +10% депозита с откатом 5% депозита, обратный сигнал закрывает по закрытию свечи
+  const LIVE=o.step==='live',ST=LIVE?10:(o.step||10);let rv=0,tg=0,tr=0,D=50,peak=50,dd=0,minD=50,trades=0,wins=0,streak=0,maxS=0,i=Math.max(o.sl+o.sg+2,22);
   const vAvg=k=>{let s=0;for(let j=k-20;j<k;j++)s+=V[j];return s/20;};
-  while(i<C.length-1){
-    if(h[i]==null||h[i-1]==null||h[i-2]==null||A[i]==null){i++;continue;}
-    let side=0;
+  const sigAt=j=>{
+    if(h[j]==null||h[j-1]==null||h[j-2]==null||A[j]==null)return 0;
+    let s=0;
     if(o.trig==='early'){ // столбики в противоположной зоне уменьшаются 2 свечи подряд
-      if(h[i]<0&&h[i]>h[i-1]&&h[i-1]>h[i-2])side=1;
-      else if(h[i]>0&&h[i]<h[i-1]&&h[i-1]<h[i-2])side=-1;
+      if(h[j]<0&&h[j]>h[j-1]&&h[j-1]>h[j-2])s=1;
+      else if(h[j]>0&&h[j]<h[j-1]&&h[j-1]<h[j-2])s=-1;
     }else{ // линии пересеклись, гистограмма сменила зону
-      if(h[i-1]<=0&&h[i]>0)side=1;else if(h[i-1]>=0&&h[i]<0)side=-1;
+      if(h[j-1]<=0&&h[j]>0)s=1;else if(h[j-1]>=0&&h[j]<0)s=-1;
     }
-    if(side&&o.vol&&!(V[i]>vAvg(i)))side=0;
+    if(s&&o.vol&&!(V[j]>vAvg(j)))s=0;
+    return s;
+  };
+  while(i<C.length-1){
+    const side=sigAt(i);
     if(!side){i++;continue;}
     const entry=C[i],T=D*o.tgt/100,risk=0.15*T,d=o.atrM*A[i];
     let q=risk/d;q=Math.min(q,D*LEV/entry);
     const pnlAt=p=>side*(p-entry)*q;
-    let stopP=entry-side*d,lock=null,out=null,k;
+    let stopP=entry-side*d,lock=null,out=null,k,next=null;
+    // трейлинг Binance: включается при +10% депозита, откат 5% депозита в % от цены включения (0,1–10%, шаг 0,1%)
+    const actP=entry+side*0.10*D/q;let cbp=(0.05*D/q)/actP;cbp=Math.min(0.10,Math.max(0.001,Math.round(cbp*1000)/1000));
+    let act=false,pk=0,trail=null;
     for(k=i+1;k<C.length;k++){
       const worst=side>0?L[k]:H[k],best=side>0?H[k]:L[k];
+      if(LIVE){
+        const sp=act?trail:stopP; // после включения трейлинга стоп снят, позицию держит трейлинг
+        if(side>0?worst<=sp:worst>=sp){out=pnlAt(sp);if(act)tr++;break;}
+        if(pnlAt(best)>=T){out=T;tg++;break;}
+        if(!act&&(side>0?best>=actP:best<=actP)){act=true;pk=best;}
+        if(act){pk=side>0?Math.max(pk,best):Math.min(pk,best);trail=pk*(1-side*cbp);
+          if(side>0?C[k]<=trail:C[k]>=trail){out=pnlAt(trail);tr++;break;}}
+        if(sigAt(k)===-side){out=pnlAt(C[k]);rv++;next=k;break;} // обратный сигнал: закрыть по рынку, можно войти в обратную сторону
+        continue;
+      }
       if(side>0?worst<=stopP:worst>=stopP){out=pnlAt(stopP);if(lock!=null)tr++;break;}
       if(pnlAt(best)>=T){out=T;tg++;break;}
       const prof=pnlAt(best)/D*100; // прирост депозита, %
@@ -358,22 +377,23 @@ function backtest2(K,o){
     if(pnl>0){wins++;streak=0;}else{streak++;maxS=Math.max(maxS,streak);}
     peak=Math.max(peak,D);dd=Math.max(dd,(peak-D)/peak*100);minD=Math.min(minD,D);
     if(D<1){D=Math.max(D,0);break;}
-    i=k+1;
+    i=next!=null?next:k+1;
   }
-  return{n:trades,win:trades?wins/trades*100:0,eq:D,dd,minD,maxS,tg,tr};
+  return{n:trades,win:trades?wins/trades*100:0,eq:D,dd,minD,maxS,tg,tr,rv};
 }
 
 let LAST2=null;
 // ===== фильтры и копирование результатов тестера =====
 let VIEW2=null;
 function getF(){const v=id=>$(id).value,num=id=>$(id).value===''?null:Number($(id).value);
-  return{iv:v('fIv'),sig:v('fSig'),vol:v('fVol'),n:num('fN'),win:num('fWin'),eq:num('fEq'),dd:num('fDD')};}
+  return{iv:v('fIv'),sig:v('fSig'),vol:v('fVol'),exit:v('fExit'),n:num('fN'),win:num('fWin'),eq:num('fEq'),dd:num('fDD')};}
 // x — настройки варианта, o — его результаты (для проверки на прошлом полугодии — x.old)
 function okF(x,sys,o,F){
   if(F.iv&&x.iv!==F.iv)return false;
   if(sys===2&&(F.sig==='early'||F.sig==='cross')&&x.trig!==F.sig)return false;
   if(sys===1&&(F.sig==='market'||F.sig==='retest')&&x.mode!==F.sig)return false;
   if(sys===2&&F.vol&&String(x.vol)!==F.vol)return false;
+  if(sys===2&&F.exit&&(x.step==='live')!==(F.exit==='live'))return false;
   const n=sys===2?o.n:o.trades;
   if(F.n!=null&&!(n>=F.n))return false;
   if(F.win!=null&&!(o.win>=F.win))return false;
@@ -393,19 +413,20 @@ async function copyResults(){
   catch(e){const ta=document.createElement('textarea');ta.value=text;document.body.appendChild(ta);ta.select();try{document.execCommand('copy');}catch(e2){}ta.remove();}
   $('copyInfo').textContent=`Скопировано: ${N} строк`;
 }
+const exitTxt=x=>x.step==='live'?'как в торговле: трейлинг +10% / откат 5%, обратный сигнал':`+${x.step}% / −${x.step/2}%`;
 function renderSys2(){
   VIEW2='sys2';$('flt').style.display='';$('copyInfo').textContent='';
   const F=getF(),rows=LAST2.rows.filter(x=>okF(x,2,x,F)),rows1=LAST2.rows1.slice().sort((a,b)=>b.eq-a.eq).filter(x=>okF(x,1,x,F));
   const none='<div class="muted">Нет вариантов под фильтры.</div>';
-  const tr=x=>`<tr style="${x.n<10?'opacity:.5':''}"><td>${x.iv.toUpperCase()}</td><td>${f(x.days,0)}</td><td>${x.fa}/${x.sl}/${x.sg}</td><td>${x.trig==='early'?'ранний (столбики убывают)':'пересечение линий'}</td><td>${x.vol?'да':'нет'}</td><td>+${x.tgt}%</td><td>${x.atrM} ATR</td><td>+${x.step}% / −${x.step/2}%</td><td>${x.n}</td><td>${x.tg}</td><td>${x.tr}</td><td>${f(x.win,0)}%</td><td class="${x.eq>=50?'pos':'neg'}">${x.eq<1?'обнулён':usd(x.eq)}</td><td class="neg">−${f(x.dd,0)}%</td><td>${usd(x.minD)}</td><td>${x.maxS}</td></tr>`;
-  const head=`<thead><tr><th>Период</th><th>Дней</th><th>MACD</th><th>Сигнал</th><th>Фильтр объёма</th><th>Цель к депозиту</th><th>Первый стоп</th><th>Шаг подтяжки</th><th>Сделок</th><th>До цели</th><th>По подтяжке</th><th>Удачных</th><th>Итог с $50</th><th>Просадка</th><th>Минимум</th><th>Убытков подряд</th></tr></thead>`;
+  const tr=x=>`<tr style="${x.n<10?'opacity:.5':''}"><td>${x.iv.toUpperCase()}</td><td>${f(x.days,0)}</td><td>${x.fa}/${x.sl}/${x.sg}</td><td>${x.trig==='early'?'ранний (столбики убывают)':'пересечение линий'}</td><td>${x.vol?'да':'нет'}</td><td>+${x.tgt}%</td><td>${x.atrM} ATR</td><td>${exitTxt(x)}</td><td>${x.n}</td><td>${x.tg}</td><td>${x.tr}${x.rv?` · обр. ${x.rv}`:''}</td><td>${f(x.win,0)}%</td><td class="${x.eq>=50?'pos':'neg'}">${x.eq<1?'обнулён':usd(x.eq)}</td><td class="neg">−${f(x.dd,0)}%</td><td>${usd(x.minD)}</td><td>${x.maxS}</td></tr>`;
+  const head=`<thead><tr><th>Период</th><th>Дней</th><th>MACD</th><th>Сигнал</th><th>Фильтр объёма</th><th>Цель к депозиту</th><th>Первый стоп</th><th>Выход</th><th>Сделок</th><th>До цели</th><th>По подтяжке / трейлингу</th><th>Удачных</th><th>Итог с $50</th><th>Просадка</th><th>Минимум</th><th>Убытков подряд</th></tr></thead>`;
   const tr1=x=>`<tr style="${x.trades<10?'opacity:.5':''}"><td>${x.iv.toUpperCase()}</td><td>${f(x.days,0)}</td><td>${x.n}</td><td>${x.mode==='market'?'по рынку':'лимитка'}</td><td>${x.m} ATR</td><td>${x.trades}</td><td>${f(x.win,0)}%</td><td class="${x.eq>=50?'pos':'neg'}">${x.ruined?'обнулён':usd(x.eq)}</td><td class="neg">−${f(x.dd,0)}%</td><td>${usd(x.minEq)}</td></tr>`;
   const head1=`<thead><tr><th>Период</th><th>Дней</th><th>EMA</th><th>Вход</th><th>Стоп</th><th>Сделок</th><th>Удачных</th><th>Итог с $50</th><th>Просадка</th><th>Минимум</th></tr></thead>`;
   const T2='Система 2',T1='Система 1 на тех же днях';
   $('bt').innerHTML=`<div class="muted">Под фильтры подходит: Система 2 — ${rows.length} из ${LAST2.rows.length}, Система 1 — ${rows1.length} из ${LAST2.rows1.length}</div>
       <table data-copy="${T2}">${head}<tbody>${rows.slice(0,25).map(tr).join('')}</tbody></table>${rows.length?'':none}
       ${rows.length>25?`<details style="margin-top:8px"><summary style="cursor:pointer">Показать все ${rows.length} вариантов</summary><table data-copy="${T2}" data-cont="1">${head}<tbody>${rows.slice(25).map(tr).join('')}</tbody></table></details>`:''}
-      <div class="muted" style="margin-top:8px">Правила в деньгах: цель — +X% к депозиту; первый стоп — 15% от цели (5 неудач ≈ 75% цели); при +10% к депозиту стоп переносится на +5%, дальше каждые +10% подтягивают стоп ещё на 10%. Плечо не больше 100x, комиссия 0,05% на вход и выход. Стакан в истории недоступен, поэтому перенос тейк-профита по стакану здесь не проверяется. 1m — только 10 дней (иначе слишком много данных). «Шаг подтяжки +10% / −5%» — при каждых +10% к депозиту стоп поднимается и отстаёт на 5%. «До цели» — сколько сделок закрылись по цели, «По подтяжке» — сколько закрылись подтянутым стопом.</div>
+      <div class="muted" style="margin-top:8px">«Выход: как в торговле» — правила реального счёта: тейк на цели, при +10% депозита включается трейлинг с откатом 5% депозита и стоп снимается, обратный сигнал закрывает сделку по закрытию свечи (дальше можно войти в обратную сторону); «обр.» — сколько сделок закрыто обратным сигналом. Остальные варианты — прежние шаги подтяжки. Правила в деньгах: цель — +X% к депозиту; первый стоп — 15% от цели (5 неудач ≈ 75% цели); при +10% к депозиту стоп переносится на +5%, дальше каждые +10% подтягивают стоп ещё на 10%. Плечо не больше 100x, комиссия 0,05% на вход и выход. Стакан в истории недоступен, поэтому перенос тейк-профита по стакану здесь не проверяется. 1m — только 10 дней (иначе слишком много данных). «Шаг подтяжки +10% / −5%» — при каждых +10% к депозиту стоп поднимается и отстаёт на 5%. «До цели» — сколько сделок закрылись по цели, «По подтяжке» — сколько закрылись подтянутым стопом.</div>
       <h3 style="margin-top:18px">Система 1 на тех же днях (риск 10%, база + прибыль серии, старт $50)</h3>
       <table data-copy="${T1}">${head1}<tbody>${rows1.slice(0,15).map(tr1).join('')}</tbody></table>${rows1.length?'':none}
       ${rows1.length>15?`<details style="margin-top:8px"><summary style="cursor:pointer">Показать все ${rows1.length} вариантов</summary><table data-copy="${T1}" data-cont="1">${head1}<tbody>${rows1.slice(15).map(tr1).join('')}</tbody></table></details>`:''}`;
@@ -415,7 +436,7 @@ function renderOOS(){
   const F=getF(),out2=LAST2.oos.out2.filter(x=>okF(x,2,x.old,F)),out1=LAST2.oos.out1.filter(x=>okF(x,1,x.old,F));
   const usd2=v=>v<1?'обнулён':usd(v),c=v=>v>=50?'pos':'neg',none='<div class="muted">Нет вариантов под фильтры.</div>';
   $('bt').innerHTML=`<h3>Система 2 — 10 лучших по итогу</h3><table data-copy="Система 2 — проверка на прошлом полугодии"><thead><tr><th>Период</th><th>MACD</th><th>Сигнал</th><th>Объём</th><th>Цель</th><th>Стоп</th><th>Шаг</th><th>Последние 180 дн.: сделок / итог / просадка</th><th>Прошлые 180 дн.: сделок / удачных / итог / просадка</th></tr></thead><tbody>${
-      out2.map(x=>`<tr><td>${x.iv.toUpperCase()}</td><td>${x.fa}/${x.sl}/${x.sg}</td><td>${x.trig==='early'?'ранний':'пересечение'}</td><td>${x.vol?'да':'нет'}</td><td>+${x.tgt}%</td><td>${x.atrM} ATR</td><td>+${x.step}%</td><td>${x.n} / <span class="${c(x.eq)}">${usd2(x.eq)}</span> / −${f(x.dd,0)}%</td><td>${x.old.n} / ${f(x.old.win,0)}% / <span class="${c(x.old.eq)}">${usd2(x.old.eq)}</span> / −${f(x.old.dd,0)}%</td></tr>`).join('')}</tbody></table>${out2.length?'':none}
+      out2.map(x=>`<tr><td>${x.iv.toUpperCase()}</td><td>${x.fa}/${x.sl}/${x.sg}</td><td>${x.trig==='early'?'ранний':'пересечение'}</td><td>${x.vol?'да':'нет'}</td><td>+${x.tgt}%</td><td>${x.atrM} ATR</td><td>${x.step==='live'?'как в торговле':'+'+x.step+'%'}</td><td>${x.n} / <span class="${c(x.eq)}">${usd2(x.eq)}</span> / −${f(x.dd,0)}%</td><td>${x.old.n} / ${f(x.old.win,0)}% / <span class="${c(x.old.eq)}">${usd2(x.old.eq)}</span> / −${f(x.old.dd,0)}%</td></tr>`).join('')}</tbody></table>${out2.length?'':none}
       <h3 style="margin-top:18px">Система 1 — 5 лучших по итогу</h3><table data-copy="Система 1 — проверка на прошлом полугодии"><thead><tr><th>Период</th><th>EMA</th><th>Вход</th><th>Стоп</th><th>Последние 180 дн.: сделок / итог / просадка</th><th>Прошлые 180 дн.: сделок / удачных / итог / просадка</th></tr></thead><tbody>${
       out1.map(x=>`<tr><td>${x.iv.toUpperCase()}</td><td>${x.n}</td><td>${x.mode==='market'?'по рынку':'лимитка'}</td><td>${x.m} ATR</td><td>${x.trades} / <span class="${c(x.eq)}">${x.ruined?'обнулён':usd(x.eq)}</span> / −${f(x.dd,0)}%</td><td>${x.old.trades} / ${f(x.old.win,0)}% / <span class="${c(x.old.eq)}">${x.old.ruined?'обнулён':usd(x.old.eq)}</span> / −${f(x.old.dd,0)}%</td></tr>`).join('')}</tbody></table>${out1.length?'':none}
       <div class="muted" style="margin-top:8px">Если вариант в плюсе и на прошлом полугодии — закономерность, скорее всего, настоящая. Если там он в минусе — его успех на последних 180 днях, вероятно, случайность.</div>`;
@@ -440,13 +461,13 @@ async function runOOS(){
 // CSV для импорта: разделитель «;», десятичная запятая, UTF-8
 function downloadCSV(){
   if(!LAST2)return;const n=v=>v==null?'':String(Math.round(v*100)/100).replace('.',','),q=v=>`"${String(v).replace(/"/g,'""')}"`;
-  const L=[['Система','Период','Дней','MACD / EMA','Сигнал / вход','Фильтр объёма','Цель к депозиту %','Первый стоп ATR','Шаг подтяжки %','Сделок','До цели','По подтяжке','Удачных %','Итог $','Просадка %','Минимум $','Убытков подряд','Прошлое полугодие: сделок','Прошлое: удачных %','Прошлое: итог $','Прошлое: просадка %'].map(q).join(';')];
+  const L=[['Система','Период','Дней','MACD / EMA','Сигнал / вход','Фильтр объёма','Цель к депозиту %','Первый стоп ATR','Шаг подтяжки % / выход','Сделок','До цели','По подтяжке / трейлингу','Удачных %','Итог $','Просадка %','Минимум $','Убытков подряд','Прошлое полугодие: сделок','Прошлое: удачных %','Прошлое: итог $','Прошлое: просадка %','По обратному сигналу'].map(q).join(';')];
   const o2=new Map((LAST2.oos?LAST2.oos.out2:[]).map(x=>[[x.iv,x.fa,x.sl,x.sg,x.trig,x.vol,x.tgt,x.atrM,x.step].join('|'),x.old]));
   for(const x of LAST2.rows){const o=o2.get([x.iv,x.fa,x.sl,x.sg,x.trig,x.vol,x.tgt,x.atrM,x.step].join('|'));
-    L.push([q('2'),q(x.iv.toUpperCase()),n(x.days),q(`${x.fa}/${x.sl}/${x.sg}`),q(x.trig==='early'?'ранний':'пересечение'),q(x.vol?'да':'нет'),n(x.tgt),n(x.atrM),n(x.step),x.n,x.tg,x.tr,n(x.win),n(x.eq),n(x.dd),n(x.minD),x.maxS,o?o.n:'',o?n(o.win):'',o?n(o.eq):'',o?n(o.dd):''].join(';'));}
+    L.push([q('2'),q(x.iv.toUpperCase()),n(x.days),q(`${x.fa}/${x.sl}/${x.sg}`),q(x.trig==='early'?'ранний':'пересечение'),q(x.vol?'да':'нет'),n(x.tgt),n(x.atrM),x.step==='live'?q('как в торговле'):n(x.step),x.n,x.tg,x.tr,n(x.win),n(x.eq),n(x.dd),n(x.minD),x.maxS,o?o.n:'',o?n(o.win):'',o?n(o.eq):'',o?n(o.dd):'',x.step==='live'?x.rv:''].join(';'));}
   const o1=new Map((LAST2.oos?LAST2.oos.out1:[]).map(x=>[[x.iv,x.n,x.mode,x.m].join('|'),x.old]));
   for(const x of LAST2.rows1){const o=o1.get([x.iv,x.n,x.mode,x.m].join('|'));
-    L.push([q('1'),q(x.iv.toUpperCase()),n(x.days),q('EMA '+x.n),q(x.mode==='market'?'по рынку':'лимитка'),'','',n(x.m),'',x.trades,'','',n(x.win),n(x.eq),n(x.dd),n(x.minEq),'',o?o.trades:'',o?n(o.win):'',o?n(o.eq):'',o?n(o.dd):''].join(';'));}
+    L.push([q('1'),q(x.iv.toUpperCase()),n(x.days),q('EMA '+x.n),q(x.mode==='market'?'по рынку':'лимитка'),'','',n(x.m),'',x.trades,'','',n(x.win),n(x.eq),n(x.dd),n(x.minEq),'',o?o.trades:'',o?n(o.win):'',o?n(o.eq):'',o?n(o.dd):'',''].join(';'));}
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+L.join('\r\n')],{type:'text/csv;charset=utf-8'}));
   a.download=`or-hashefa-test-${new Date().toISOString().slice(0,10)}.csv`;document.body.appendChild(a);a.click();a.remove();
 }
@@ -459,7 +480,7 @@ async function runSys2(){
       $('btInfo').textContent=`Загружаю ${iv.toUpperCase()} за ${days} дней…`;
       const K=await klinesRange(iv,days);if(K.length<300)continue;
       const realDays=(K.at(-1)[6]-K[0][6])/864e5;
-      for(const [fa,sl,sg] of macds)for(const trig of ['early','cross'])for(const vol of [false,true])for(const tgt of [50,100])for(const atrM of [1,1.5,2])for(const step of [10,20,25])
+      for(const [fa,sl,sg] of macds)for(const trig of ['early','cross'])for(const vol of [false,true])for(const tgt of [50,100])for(const atrM of [1,1.5,2])for(const step of [10,20,25,'live'])
         rows.push({iv,days:realDays,fa,sl,sg,trig,vol,tgt,atrM,step,...backtest2(K,{fa,sl,sg,trig,vol,tgt,atrM,step})});
       const rr1=(S&&S.rules&&S.rules.rr)||2;
       for(const n of [20,50,100,200])for(const mode of ['market','retest'])for(const m of [1.5,2,3]){
@@ -767,7 +788,7 @@ $('sysSel').value=localStorage.getItem('sysSel')||'1';
 const sysShow=()=>{const v=$('sysSel').value;$('sys1Btns').style.display=v==='1'?'':'none';$('sys2Btns').style.display=v==='2'?'':'none';$('flt').style.display=v==='2'&&VIEW2?'':'none';localStorage.setItem('sysSel',v);};
 $('sysSel').onchange=sysShow;sysShow();$('jrClear').onclick=clearJournal;
 $('histTf').onchange=()=>{HTF=$('histTf').value;try{localStorage.setItem('histTf',HTF);}catch(e){}renderHist();};$('histCsv').onclick=histCSV;
-for(const id of ['fIv','fSig','fVol','fN','fWin','fEq','fDD'])$(id).oninput=renderView2;$('copyBtn').onclick=copyResults;
+for(const id of ['fIv','fSig','fVol','fExit','fN','fWin','fEq','fDD'])$(id).oninput=renderView2;$('copyBtn').onclick=copyResults;
 projectLook();
 if(IS_PHONE&&G_GATE)logout();else if(PW)login();else logout();
 </script>
