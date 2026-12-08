@@ -433,9 +433,10 @@ function renderSys2(){
 }
 function renderOOS(){
   VIEW2='oos';$('flt').style.display='';$('copyInfo').textContent='';
-  const F=getF(),out2=LAST2.oos.out2.filter(x=>okF(x,2,x.old,F)),out1=LAST2.oos.out1.filter(x=>okF(x,1,x.old,F));
+  // фильтры уже применены при отборе вариантов для проверки — здесь показываем все проверенные
+  const out2=LAST2.oos.out2,out1=LAST2.oos.out1;
   const usd2=v=>v<1?'обнулён':usd(v),c=v=>v>=50?'pos':'neg',none='<div class="muted">Нет вариантов под фильтры.</div>';
-  $('bt').innerHTML=`<h3>Система 2 — 10 лучших по итогу</h3><table data-copy="Система 2 — проверка на прошлом полугодии"><thead><tr><th>Период</th><th>MACD</th><th>Сигнал</th><th>Объём</th><th>Цель</th><th>Стоп</th><th>Шаг</th><th>Последние 180 дн.: сделок / итог / просадка</th><th>Прошлые 180 дн.: сделок / удачных / итог / просадка</th></tr></thead><tbody>${
+  $('bt').innerHTML=`<h3>Система 2 — 10 лучших по итогу (под выбранные фильтры)</h3><table data-copy="Система 2 — проверка на прошлом полугодии"><thead><tr><th>Период</th><th>MACD</th><th>Сигнал</th><th>Объём</th><th>Цель</th><th>Стоп</th><th>Шаг</th><th>Последние 180 дн.: сделок / итог / просадка</th><th>Прошлые 180 дн.: сделок / удачных / итог / просадка</th></tr></thead><tbody>${
       out2.map(x=>`<tr><td>${x.iv.toUpperCase()}</td><td>${x.fa}/${x.sl}/${x.sg}</td><td>${x.trig==='early'?'ранний':'пересечение'}</td><td>${x.vol?'да':'нет'}</td><td>+${x.tgt}%</td><td>${x.atrM} ATR</td><td>${x.step==='live'?'как в торговле':'+'+x.step+'%'}</td><td>${x.n} / <span class="${c(x.eq)}">${usd2(x.eq)}</span> / −${f(x.dd,0)}%</td><td>${x.old.n} / ${f(x.old.win,0)}% / <span class="${c(x.old.eq)}">${usd2(x.old.eq)}</span> / −${f(x.old.dd,0)}%</td></tr>`).join('')}</tbody></table>${out2.length?'':none}
       <h3 style="margin-top:18px">Система 1 — 5 лучших по итогу</h3><table data-copy="Система 1 — проверка на прошлом полугодии"><thead><tr><th>Период</th><th>EMA</th><th>Вход</th><th>Стоп</th><th>Последние 180 дн.: сделок / итог / просадка</th><th>Прошлые 180 дн.: сделок / удачных / итог / просадка</th></tr></thead><tbody>${
       out1.map(x=>`<tr><td>${x.iv.toUpperCase()}</td><td>${x.n}</td><td>${x.mode==='market'?'по рынку':'лимитка'}</td><td>${x.m} ATR</td><td>${x.trades} / <span class="${c(x.eq)}">${x.ruined?'обнулён':usd(x.eq)}</span> / −${f(x.dd,0)}%</td><td>${x.old.trades} / ${f(x.old.win,0)}% / <span class="${c(x.old.eq)}">${x.old.ruined?'обнулён':usd(x.old.eq)}</span> / −${f(x.old.dd,0)}%</td></tr>`).join('')}</tbody></table>${out1.length?'':none}
@@ -444,8 +445,9 @@ function renderOOS(){
 // проверка лучших вариантов на предыдущем полугодии (те же настройки, другие данные)
 async function runOOS(){
   if(!LAST2)return;const b=$('oosBtn');b.disabled=true;
-  const end=Date.now()-180*864e5,top2=LAST2.rows.filter(x=>x.n>=10).sort((a,b)=>b.eq-a.eq).slice(0,10);
-  const top1=LAST2.rows1.filter(x=>x.trades>=10).sort((a,b)=>b.eq-a.eq).slice(0,5),cache={},out2=[],out1=[];
+  // проверяются лучшие варианты среди тех, что подходят под выбранные фильтры (по последним 180 дням)
+  const F=getF(),end=Date.now()-180*864e5,top2=LAST2.rows.filter(x=>x.n>=10&&okF(x,2,x,F)).sort((a,b)=>b.eq-a.eq).slice(0,10);
+  const top1=LAST2.rows1.filter(x=>x.trades>=10&&okF(x,1,x,F)).sort((a,b)=>b.eq-a.eq).slice(0,5),cache={},out2=[],out1=[];
   const K=async iv=>cache[iv]||(cache[iv]=await klinesRange(iv,180,end));
   try{
     for(const x of top2){$('btInfo').textContent=`Прошлое полугодие: загружаю ${x.iv.toUpperCase()}…`;
