@@ -76,7 +76,7 @@ th:first-child,td:first-child{text-align:left}
   <button class="go-long" id="pwBtn" style="width:100%;margin-top:12px">כניסה</button>
 </section>
 <div class="grid" id="app" style="display:none">
-  <section class="card"><h2>Сигнал</h2><div id="sig">Загрузка…</div></section>
+  <section class="card" id="chart"><h2>Сигнал</h2><div id="sig">Загрузка…</div></section>
   <section class="card"><h2>План сделки</h2><div id="plan"></div></section>
   <section class="card"><h2>Позиция</h2><div id="pos"></div></section>
   <section class="card"><h2>Риск-контроль</h2><div id="lock"></div></section>
@@ -118,7 +118,45 @@ const usd=x=>(x<0?'−':'')+'$'+f(Math.abs(x));
 const cls=x=>x>0?'pos':x<0?'neg':'';
 const t=ms=>ms?new Date(ms).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'—';
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-let S=null, PW='', timer=null;
+let S=null, PW='', timer=null, LASTK=null, CHART_SCROLLED=false;
+// ---------- график сигнала Системы 2: свечи + уровни плана, объём со средней, гистограмма MACD ----------
+function drawChart2(s){
+  const cv=$('chart2');if(!cv||!Array.isArray(LASTK))return;
+  const now=Date.now(),rows=LASTK.filter(k=>k[6]<now).map(k=>({o:+k[1],h:+k[2],l:+k[3],c:+k[4],v:+k[5]}));
+  if(rows.length<60)return;
+  const r2=(s.rules&&s.rules.system2)||{},m=String(r2.macd||'12/26/9').split('/').map(Number),vl=r2.vol_len||20;
+  const N=60,off=rows.length-N,cs=rows.slice(off),hs=macdArr(rows.map(a=>a.c),m[0],m[1],m[2]).slice(off);
+  const avg=cs.map((_,j)=>{const i=off+j;if(i<vl)return null;let t=0;for(let k=i-vl;k<i;k++)t+=rows[k].v;return t/vl;});
+  const css=getComputedStyle(document.documentElement),V=n=>css.getPropertyValue(n).trim();
+  const MUT=V('--muted'),LINE=V('--line'),UP=V('--gain'),DN=V('--loss'),WARN=V('--warn'),ACC=V('--accent'),CARD=V('--card');
+  const dpr=window.devicePixelRatio||1,W=cv.clientWidth||600,H=Math.round(Math.min(460,Math.max(320,W*0.75)));
+  cv.width=W*dpr;cv.height=H*dpr;cv.style.height=H+'px';
+  const x=cv.getContext('2d');x.setTransform(dpr,0,0,dpr,0,0);x.clearRect(0,0,W,H);
+  x.font='11px system-ui,sans-serif';const R=Math.min(150,Math.max(84,x.measureText('Трейлинг 000 000').width+10)),L=2,sw=(W-L-R)/N,bw=Math.max(1,sw*0.6),xc=j=>L+sw*j+sw/2;
+  const P={y0:14,y1:H*0.55},Vp={y0:H*0.62,y1:H*0.74},M={y0:H*0.81,y1:H-4};
+  x.globalAlpha=0.16;x.fillStyle=WARN;x.fillRect(xc(N-3)-sw/2,0,W-R-(xc(N-3)-sw/2),H);x.globalAlpha=1;
+  const p=s.plan&&s.plan.system===2?s.plan:(s.position&&s.position.system===2?s.position:null);
+  const lv=p?[['Вход',p.entry,ACC],['Стоп',p.stop,DN],['Тейк',p.tp,UP],['Трейлинг',p.activatePrice,WARN]].filter(a=>Number.isFinite(+a[1])):[];
+  let lo=Math.min(...cs.map(a=>a.l)),hi=Math.max(...cs.map(a=>a.h));for(const a of lv){lo=Math.min(lo,+a[1]);hi=Math.max(hi,+a[1]);}
+  const pd=(hi-lo)*0.04||1;lo-=pd;hi+=pd;const py=v=>P.y1-(v-lo)/(hi-lo)*(P.y1-P.y0);
+  x.font='11px system-ui,sans-serif';x.textBaseline='middle';x.lineWidth=1;
+  const labs=lv.map(([n,v,c])=>({t:`${n} ${Math.round(v).toLocaleString('ru-RU')}`,ly:py(+v),y:py(+v),c})).sort((a,b)=>a.y-b.y);
+  for(let k=1;k<labs.length;k++)if(labs[k].y-labs[k-1].y<14)labs[k].y=labs[k-1].y+14;
+  for(let k=0;k<=4;k++){const v=lo+(hi-lo)*k/4,y=Math.round(py(v))+0.5;x.strokeStyle=LINE;x.beginPath();x.moveTo(L,y);x.lineTo(W-R,y);x.stroke();
+    if(!labs.some(l=>Math.abs(l.y-y)<13)){x.fillStyle=MUT;x.fillText(Math.round(v).toLocaleString('ru-RU'),W-R+4,y);}}
+  cs.forEach((a,j)=>{x.fillStyle=x.strokeStyle=a.c>=a.o?UP:DN;x.beginPath();x.moveTo(xc(j),py(a.h));x.lineTo(xc(j),py(a.l));x.stroke();
+    x.fillRect(xc(j)-bw/2,py(Math.max(a.o,a.c)),bw,Math.max(1,Math.abs(py(a.o)-py(a.c))));});
+  x.setLineDash([5,4]);for(const l of labs){x.strokeStyle=l.c;x.beginPath();x.moveTo(L,l.ly);x.lineTo(W-R,l.ly);x.stroke();}x.setLineDash([]);
+  for(const l of labs){x.fillStyle=CARD;x.fillRect(W-R+1,l.y-7,R-1,14);x.fillStyle=l.c;x.fillText(l.t,W-R+4,l.y);}
+  const vmax=Math.max(...cs.map(a=>a.v),...avg.filter(Boolean))||1,vy=v=>Vp.y1-v/vmax*(Vp.y1-Vp.y0);
+  cs.forEach((a,j)=>{x.fillStyle=j===N-1?(a.v>(avg[j]||Infinity)?UP:DN):LINE;x.fillRect(xc(j)-bw/2,vy(a.v),bw,Vp.y1-vy(a.v));});
+  x.strokeStyle=WARN;x.lineWidth=1.5;x.beginPath();let st=false;avg.forEach((v,j)=>{if(v==null)return;st?x.lineTo(xc(j),vy(v)):x.moveTo(xc(j),vy(v));st=true;});x.stroke();x.lineWidth=1;
+  const hv=hs.filter(v=>v!=null),hm=Math.max(...hv.map(Math.abs))||1,my=v=>(M.y0+M.y1)/2-v/hm*(M.y1-M.y0)/2;
+  x.strokeStyle=MUT;x.beginPath();x.moveTo(L,my(0));x.lineTo(W-R,my(0));x.stroke();
+  hs.forEach((v,j)=>{if(v==null)return;x.globalAlpha=j>=N-3?1:0.4;x.fillStyle=v>=0?UP:DN;const y=my(v);x.fillRect(xc(j)-bw/2,Math.min(y,my(0)),bw,Math.max(1,Math.abs(my(0)-y)));});x.globalAlpha=1;
+  x.fillStyle=MUT;x.textBaseline='top';x.fillText(`Объём · средняя ${vl}`,L+2,Vp.y0-14);x.fillText(`MACD ${m.join('/')} · гистограмма`,L+2,M.y0-14);
+  const last=hs.slice(-3).map(v=>v==null?'—':Math.round(v)).join(' → ');x.textAlign='right';x.fillText(last,W-R-4,M.y0-14);x.textAlign='left';
+}
 try{PW=localStorage.getItem('pw')||'';}catch(e){}
 
 let KEY='', INFO=null, INFO_AT=0, IV='4h', EMA='200', LAST_SIG=null;
@@ -564,7 +602,7 @@ function histCSV(){
 let BUSY=false;
 async function load(strict){
   if(BUSY&&!strict)return;
-  try{const d=await gather();const st=await api('/api/state',d);if(!st.ok)throw new Error(st.error);S=st;
+  try{const d=await gather();LASTK=d.klines&&Array.isArray(d.klines.body)?d.klines.body:LASTK;const st=await api('/api/state',d);if(!st.ok)throw new Error(st.error);S=st;
     for(const q of S.actions||[])await send(q);render();notify();}
   catch(e){if(strict)throw e;$('err').style.display='block';$('err').textContent='Ошибка обновления: '+e.message;}
 }
@@ -673,7 +711,11 @@ function render(){
       <dt>Объём свечи</dt><dd class="${g.vol_ok?'pos':''}">${g.volume!=null?f(g.volume,0):'—'}</dd>
       <dt>Средний объём (20)</dt><dd>${g.vol_avg!=null?f(g.vol_avg,0):'—'}</dd>
       <dt>ATR 14</dt><dd>${g.atr!=null?f(g.atr,1):'—'}</dd>
-      <dt>Свеча закрыта</dt><dd>${g.candle_close_time?t(g.candle_close_time):'—'}</dd><dt>Следующая через</dt><dd>${hh} ч ${mm} мин</dd></dl>`;
+      <dt>Свеча закрыта</dt><dd>${g.candle_close_time?t(g.candle_close_time):'—'}</dd><dt>Следующая через</dt><dd>${hh} ч ${mm} мин</dd></dl>
+      <canvas id="chart2" style="width:100%;display:block;margin-top:12px"></canvas>
+      <div class="muted" style="font-size:12px">2H, последние 60 свечей · подсвечены 3 свечи сигнала · объём и средняя за 20 · гистограмма MACD</div>`;
+    drawChart2(s);
+    if(location.hash==='#chart'&&!CHART_SCROLLED){CHART_SCROLLED=true;setTimeout(()=>$('chart').scrollIntoView({behavior:'smooth'}),100);}
   } else if(g){
     const left=Math.max(0,s.next_close-Date.now()),hh=Math.floor(left/36e5),mm=Math.floor(left%36e5/6e4);
     $('sig').innerHTML=`<div class="big ${g.side==='LONG'?'long':g.side==='SHORT'?'short':''}">${g.side||'Нет сигнала'}</div>
