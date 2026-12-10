@@ -795,7 +795,11 @@ function render(){
     const jo=(s.journal||[]).find(r=>r.status==='OPEN'),dir=ps.amt>0?1:-1,qa=Math.abs(ps.amt),px=s.price||ps.mark;
     const stopP=sl?sl.trigger:jo&&jo.stop,tpP=tp?tp.trigger:jo&&jo.tp,pl=(lv,on)=>lv&&!on?' (по плану, на бирже нет)':'';
     const TR=P2&&P2.activatePrice&&P2.callbackRate?trailInfo(P2,dir,qa,ps.entry,px,tpP):null;
-    $('pos').innerHTML=`<div class="big ${ps.amt>0?'long':'short'}">${ps.amt>0?'LONG':'SHORT'} ${Math.abs(ps.amt)} BTC</div>
+    const up=+ps.upnl||0,upc=s.capital?` · ${up>0?'+':''}${f(up/s.capital*100,1)}% капитала`:'',upp=ps.entry?` · ${f(dir*(px-ps.entry)/ps.entry*100,2)}% по цене`:'';
+    const pnlBox=`<div class="${up>0?'note':'alert'}" style="font-size:16px;margin:6px 0 10px"><b>${up>0?'Позиция УЖЕ в прибыли':up<0?'Позиция пока в убытке':'Позиция в нуле'}: <span class="${cls(up)}">${usd(up)}</span></b>${upc}${upp}
+      ${TR&&TR.on?`<br>${TR.lock>0?`Трейлинг защищает прибыль: при развороте ≈ <b class="pos">${usd(TR.lock)}</b> (сработает ≈ ${f(TR.trig,1)})`:`Трейлинг включён, но при развороте сейчас будет ≈ <b class="neg">${usd(TR.lock)}</b>`}`:''}
+      <div class="muted" style="font-size:12px">Без комиссии за вход и выход.</div></div>`;
+    $('pos').innerHTML=`<div class="big ${ps.amt>0?'long':'short'}">${ps.amt>0?'LONG':'SHORT'} ${Math.abs(ps.amt)} BTC</div>${pnlBox}
       <dl><dt>Цена BTC сейчас</dt><dd>${f(px,1)}</dd>
       <dt>Вход</dt><dd>${f(ps.entry,1)}</dd><dt>Марк-цена</dt><dd>${f(ps.mark,1)}</dd>
       <dt>Плавающий результат</dt><dd class="${cls(ps.upnl)}">${usd(ps.upnl)}</dd>
