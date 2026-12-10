@@ -119,6 +119,31 @@ const cls=x=>x>0?'pos':x<0?'neg':'';
 const t=ms=>ms?new Date(ms).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'—';
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 let S=null, PW='', timer=null, LASTK=null, CHART_SCROLLED=false;
+// ---------- трейлинг Системы 2: где он сейчас и как будет двигаться (оценка по свечам, биржа считает по марк-цене) ----------
+function trailInfo(P2,dir,qa,entry,px,tpP){
+  const act=+P2.activatePrice,cb=+P2.callbackRate/100,ks=(LASTK||[]).filter(k=>k[6]>=(P2.opened_at||0));
+  const hit=k=>dir<0?+k[3]<=act:+k[2]>=act,i=ks.findIndex(hit),on=!!P2.stop_removed||i>=0||(dir<0?px<=act:px>=act);
+  let ext=act;if(i>=0)for(const k of ks.slice(i))ext=dir<0?Math.min(ext,+k[3]):Math.max(ext,+k[2]);
+  if(on&&px)ext=dir<0?Math.min(ext,px):Math.max(ext,px);
+  const tg=e=>dir<0?e*(1+cb):e*(1-cb),res=e=>dir*(tg(e)-entry)*qa,trig=tg(ext);
+  return {on,act,cb,ext,trig,lock:res(ext),qa,entry,tg,res,tpP};
+}
+function trailRules(TR,P2,dir,entry,tpP,stopP){
+  const cbp=f(TR.cb*100,1),move=e=>Math.abs(e*TR.cb),sd=dir<0?'опустится':'поднимется',back=dir<0?'вверх':'вниз';
+  const from=TR.on?TR.ext:TR.act,lv=[];
+  if(tpP&&isFinite(tpP)){for(let k=TR.on?1:0;k<=4;k++)lv.push(from+(tpP-from)*k/5);}
+  const rows=lv.map(e=>`<tr><td>${f(e,1)}</td><td>≈ ${f(TR.tg(e),1)}</td><td class="${cls(TR.res(e))}">≈ ${usd(TR.res(e))}</td></tr>`).join('');
+  return `<details class="note" style="margin-top:10px" ${TR.on?'open':''}><summary><b>Правила трейлинга и что будет дальше</b></summary>
+    <ol style="margin:8px 0 8px 18px;padding:0">
+    <li>При входе стоят стоп ${stopP?f(stopP,1):''} и тейк ${tpP?f(tpP,1):''} (+${P2.target_pct||50}% капитала). Тейк не двигается.</li>
+    <li>Когда марк-цена дойдёт до <b>${f(TR.act,1)}</b> (+${S.rules&&S.rules.system2?S.rules.system2.trail_activate_pct:10}% капитала), Binance включает трейлинг, а система снимает стоп.${TR.on?' <span class="pos">— уже произошло.</span>':''}</li>
+    <li>Дальше уровень срабатывания стоит на <b>${cbp}%</b> от лучшей цены (≈ $${f(move(from),0)} по цене, ≈ ${S.rules&&S.rules.system2?S.rules.system2.trail_callback_pct:5}% капитала).</li>
+    <li>Если цена ${sd} ниже прежней лучшей — уровень сдвигается вслед за ней. Если цена идёт ${back} — уровень стоит на месте, назад не отходит.</li>
+    <li>Цена откатится ${back} на ${cbp}% от лучшей → позиция закрывается по рынку.</li>
+    <li>Цена дойдёт до тейка ${tpP?f(tpP,1):''} → закрытие с целью. Обратный сигнал Системы 2 → закрытие по рынку сразу.</li></ol>
+    ${rows?`<div class="muted" style="margin-bottom:4px">Если лучшая цена станет…</div><table style="width:100%;font-size:13px"><tr class="muted"><td>цена</td><td>трейлинг сработает при</td><td>результат при срабатывании</td></tr>${rows}</table>`:''}
+    <div class="muted" style="font-size:12px;margin-top:6px">Оценка по свечам (последняя цена); Binance считает по марк-цене, поэтому точный уровень может отличаться на десятки долларов. Без учёта комиссии. Приложение Binance рисует линию трейлинга на цене включения, а не на текущем уровне срабатывания.</div></details>`;
+}
 // ---------- график сигнала Системы 2: свечи + уровни плана, объём со средней, гистограмма MACD ----------
 function drawChart2(s){
   const cv=$('chart2');if(!cv||!Array.isArray(LASTK))return;
@@ -769,6 +794,7 @@ function render(){
     const P2=s.position&&s.position.system===2?s.position:null;
     const jo=(s.journal||[]).find(r=>r.status==='OPEN'),dir=ps.amt>0?1:-1,qa=Math.abs(ps.amt),px=s.price||ps.mark;
     const stopP=sl?sl.trigger:jo&&jo.stop,tpP=tp?tp.trigger:jo&&jo.tp,pl=(lv,on)=>lv&&!on?' (по плану, на бирже нет)':'';
+    const TR=P2&&P2.activatePrice&&P2.callbackRate?trailInfo(P2,dir,qa,ps.entry,px,tpP):null;
     $('pos').innerHTML=`<div class="big ${ps.amt>0?'long':'short'}">${ps.amt>0?'LONG':'SHORT'} ${Math.abs(ps.amt)} BTC</div>
       <dl><dt>Цена BTC сейчас</dt><dd>${f(px,1)}</dd>
       <dt>Вход</dt><dd>${f(ps.entry,1)}</dd><dt>Марк-цена</dt><dd>${f(ps.mark,1)}</dd>
@@ -783,11 +809,15 @@ function render(){
       <dt>Трейлинг на бирже</dt><dd>${tr?'да':'<span class="neg">нет</span>'}</dd>
       <dt>Включается при</dt><dd>${P2.activatePrice?f(P2.activatePrice,1):'—'}</dd>
       <dt>Отставание</dt><dd>${P2.callbackRate?f(P2.callbackRate,1)+'%':'—'}</dd>
-      <dt>Состояние трейлинга</dt><dd>${!P2.activatePrice?'—':(dir>0?px>=P2.activatePrice:px<=P2.activatePrice)?'<span class="pos">включён — тянется за ценой</span>':'ждёт цены '+f(P2.activatePrice,1)+' ('+dist(px,P2.activatePrice)+')'}</dd>`:''}
+      <dt>Состояние трейлинга</dt><dd>${!TR?'—':TR.on?'<span class="pos">включён — тянется за ценой</span>':'ждёт цены '+f(P2.activatePrice,1)+' ('+dist(px,P2.activatePrice)+')'}</dd>
+      ${TR&&TR.on?`<dt>Лучшая цена после включения</dt><dd>≈ ${f(TR.ext,1)}</dd>
+      <dt>Трейлинг сработает при</dt><dd>≈ ${f(TR.trig,1)} (${dist(px,TR.trig)} от цены)</dd>
+      <dt>Если сработает сейчас</dt><dd class="${cls(TR.lock)}">≈ ${usd(TR.lock)} (без комиссии)</dd>`:''}`:''}
       <dt>Ликвидация</dt><dd>${ps.liq?f(ps.liq,1):'—'}</dd></dl>
       ${s.auto_close?`<div class="alert">${esc(s.auto_close.reason)}</div>`:''}
       ${sl?'':P2&&P2.stop_removed?'<div class="note">Трейлинг включён — стоп снят, позицию ведёт трейлинг с отставанием от цены.</div>':'<div class="alert">На бирже нет стопа — позиция не защищена.</div>'}
       ${P2&&!tr&&sl?'<div class="note">Трейлинга на бирже нет — позицию держат стоп и тейк.</div>':''}
+      ${TR?trailRules(TR,P2,dir,ps.entry,tpP,stopP):''}
       <button class="ghost" id="closeBtn">Закрыть по рынку</button>`;
     $('closeBtn').onclick=closePos;
   } else if(s.pending&&sys2){
