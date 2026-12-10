@@ -147,7 +147,8 @@ function trailRules(TR,P2,dir,entry,tpP,stopP){
 // ---------- график сигнала Системы 2: свечи + уровни плана, объём со средней, гистограмма MACD ----------
 function drawChart2(s){
   const cv=$('chart2');if(!cv||!Array.isArray(LASTK))return;
-  const now=Date.now(),rows=LASTK.filter(k=>k[6]<now).map(k=>({o:+k[1],h:+k[2],l:+k[3],c:+k[4],v:+k[5]}));
+  const ac=s.account,ps=ac&&ac.pos,P2=ps&&s.position&&s.position.system===2?s.position:null;
+  const now=Date.now(),rows=LASTK.filter(k=>ps||k[6]<now).map(k=>({o:+k[1],h:+k[2],l:+k[3],c:+k[4],v:+k[5]}));
   if(rows.length<60)return;
   const r2=(s.rules&&s.rules.system2)||{},m=String(r2.macd||'12/26/9').split('/').map(Number),vl=r2.vol_len||20;
   const N=60,off=rows.length-N,cs=rows.slice(off),hs=macdArr(rows.map(a=>a.c),m[0],m[1],m[2]).slice(off);
@@ -157,11 +158,17 @@ function drawChart2(s){
   const dpr=window.devicePixelRatio||1,W=cv.clientWidth||600,H=Math.round(Math.min(460,Math.max(320,W*0.75)));
   cv.width=W*dpr;cv.height=H*dpr;cv.style.height=H+'px';
   const x=cv.getContext('2d');x.setTransform(dpr,0,0,dpr,0,0);x.clearRect(0,0,W,H);
-  x.font='11px system-ui,sans-serif';const R=Math.min(150,Math.max(84,x.measureText('Трейлинг 000 000').width+10)),L=2,sw=(W-L-R)/N,bw=Math.max(1,sw*0.6),xc=j=>L+sw*j+sw/2;
+  x.font='11px system-ui,sans-serif';const R=Math.min(150,Math.max(84,x.measureText('Закрытие ≈ 000 000').width+10)),L=2,sw=(W-L-R)/N,bw=Math.max(1,sw*0.6),xc=j=>L+sw*j+sw/2;
   const P={y0:14,y1:H*0.55},Vp={y0:H*0.62,y1:H*0.74},M={y0:H*0.81,y1:H-4};
-  x.globalAlpha=0.16;x.fillStyle=WARN;x.fillRect(xc(N-3)-sw/2,0,W-R-(xc(N-3)-sw/2),H);x.globalAlpha=1;
+  if(!ps){x.globalAlpha=0.16;x.fillStyle=WARN;x.fillRect(xc(N-3)-sw/2,0,W-R-(xc(N-3)-sw/2),H);x.globalAlpha=1;}
   const p=s.plan&&s.plan.system===2?s.plan:(s.position&&s.position.system===2?s.position:null);
-  const lv=p?[['Вход',p.entry,ACC],['Стоп',p.stop,DN],['Тейк',p.tp,UP],['Трейлинг',p.activatePrice,WARN]].filter(a=>Number.isFinite(+a[1])):[];
+  let lv=[];
+  if(ps){ // позиция открыта: вход по бирже, стоп только если он стоит на бирже, тейк, трейлинг — текущий уровень срабатывания (или точка включения)
+    const al=ac.algos||[],sl=al.find(z=>z.type==='STOP_MARKET'),tp=al.find(z=>z.type==='TAKE_PROFIT_MARKET'),dir=ps.amt>0?1:-1,px=s.price||ps.mark;
+    const TR=P2&&P2.activatePrice&&P2.callbackRate?trailInfo(P2,dir,Math.abs(ps.amt),ps.entry,px,tp&&tp.trigger):null;
+    lv=[['Вход',ps.entry,ACC],sl?['Стоп',sl.trigger,DN]:null,tp?['Тейк',tp.trigger,UP]:null,
+      TR?(TR.on?['Закрытие ≈',TR.trig,DN]:['Трейлинг с',TR.act,WARN]):null].filter(a=>a&&Number.isFinite(+a[1]));
+  } else lv=p?[['Вход',p.entry,ACC],['Стоп',p.stop,DN],['Тейк',p.tp,UP],['Трейлинг',p.activatePrice,WARN]].filter(a=>Number.isFinite(+a[1])):[];
   let lo=Math.min(...cs.map(a=>a.l)),hi=Math.max(...cs.map(a=>a.h));for(const a of lv){lo=Math.min(lo,+a[1]);hi=Math.max(hi,+a[1]);}
   const pd=(hi-lo)*0.04||1;lo-=pd;hi+=pd;const py=v=>P.y1-(v-lo)/(hi-lo)*(P.y1-P.y0);
   x.font='11px system-ui,sans-serif';x.textBaseline='middle';x.lineWidth=1;
@@ -738,7 +745,7 @@ function render(){
       <dt>ATR 14</dt><dd>${g.atr!=null?f(g.atr,1):'—'}</dd>
       <dt>Свеча закрыта</dt><dd>${g.candle_close_time?t(g.candle_close_time):'—'}</dd><dt>Следующая через</dt><dd>${hh} ч ${mm} мин</dd></dl>
       <canvas id="chart2" style="width:100%;display:block;margin-top:12px"></canvas>
-      <div class="muted" style="font-size:12px">2H, последние 60 свечей · подсвечены 3 свечи сигнала · объём и средняя за 20 · гистограмма MACD</div>`;
+      <div class="muted" style="font-size:12px">${s.account&&s.account.pos?'2H, последние 60 свечей с текущей · уровни открытой позиции, обновляются каждые 15 с · «Закрытие ≈» — где сработает трейлинг (оценка по свечам)':'2H, последние 60 свечей · подсвечены 3 свечи сигнала'} · объём и средняя за 20 · гистограмма MACD</div>`;
     drawChart2(s);
     if(location.hash==='#chart'&&!CHART_SCROLLED){CHART_SCROLLED=true;setTimeout(()=>$('chart').scrollIntoView({behavior:'smooth'}),100);}
   } else if(g){
