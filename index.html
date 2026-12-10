@@ -795,10 +795,14 @@ function render(){
     const jo=(s.journal||[]).find(r=>r.status==='OPEN'),dir=ps.amt>0?1:-1,qa=Math.abs(ps.amt),px=s.price||ps.mark;
     const stopP=sl?sl.trigger:jo&&jo.stop,tpP=tp?tp.trigger:jo&&jo.tp,pl=(lv,on)=>lv&&!on?' (по плану, на бирже нет)':'';
     const TR=P2&&P2.activatePrice&&P2.callbackRate?trailInfo(P2,dir,qa,ps.entry,px,tpP):null;
-    const up=+ps.upnl||0,upc=s.capital?` · ${up>0?'+':''}${f(up/s.capital*100,1)}% капитала`:'',upp=ps.entry?` · ${f(dir*(px-ps.entry)/ps.entry*100,2)}% по цене`:'';
-    const pnlBox=`<div class="${up>0?'note':'alert'}" style="font-size:16px;margin:6px 0 10px"><b>${up>0?'Позиция УЖЕ в прибыли':up<0?'Позиция пока в убытке':'Позиция в нуле'}: <span class="${cls(up)}">${usd(up)}</span></b>${upc}${upp}
-      ${TR&&TR.on?`<br>${TR.lock>0?`Трейлинг защищает прибыль: при развороте ≈ <b class="pos">${usd(TR.lock)}</b> (сработает ≈ ${f(TR.trig,1)})`:`Трейлинг включён, но при развороте сейчас будет ≈ <b class="neg">${usd(TR.lock)}</b>`}`:''}
-      <div class="muted" style="font-size:12px">Без комиссии за вход и выход.</div></div>`;
+    // пессимистичный итог: что останется, если цена развернётся и сработает защита (стоп или трейлинг), с комиссией за вход и выход
+    const up=+ps.upnl||0,FEE=0.0005,pc=v=>s.capital?` · ${v>0?'+':''}${f(v/s.capital*100,1)}% капитала`:'';
+    const outs=[];if(sl)outs.push({px:+sl.trigger,by:'стоп'});if(TR&&TR.on)outs.push({px:TR.trig,by:'трейлинг'});
+    const wo=outs.map(o=>({...o,net:dir*(o.px-ps.entry)*qa-FEE*qa*(ps.entry+o.px)})).sort((x,y)=>y.net-x.net)[0];
+    const pnlBox=!wo?`<div class="alert" style="font-size:16px;margin:6px 0 10px"><b>Худший исход не ограничен: на бирже нет ни стопа, ни включённого трейлинга.</b></div>`:
+      `<div class="${wo.net>0?'note':'alert'}" style="font-size:16px;margin:6px 0 10px"><b>${wo.net>0?'Позиция УЖЕ в плюсе при любом развороте':'Пока в риске'}: минимум <span class="${cls(wo.net)}">${usd(wo.net)}</span></b>${pc(wo.net)}
+      <br>Если цена развернётся, сработает ${wo.by} ≈ ${f(wo.px,1)} (${dist(px,wo.px)} от цены). Учтена комиссия ${f(FEE*100,2)}% за вход и выход.
+      <div class="muted" style="font-size:12px">Сейчас на бумаге: ${usd(up)}${pc(up)}. В резком движении исполнение может быть хуже уровня на проскальзывание.${wo.by==='трейлинг'?' Уровень трейлинга — оценка по свечам, Binance считает по марк-цене.':''}</div></div>`;
     $('pos').innerHTML=`<div class="big ${ps.amt>0?'long':'short'}">${ps.amt>0?'LONG':'SHORT'} ${Math.abs(ps.amt)} BTC</div>${pnlBox}
       <dl><dt>Цена BTC сейчас</dt><dd>${f(px,1)}</dd>
       <dt>Вход</dt><dd>${f(ps.entry,1)}</dd><dt>Марк-цена</dt><dd>${f(ps.mark,1)}</dd>
