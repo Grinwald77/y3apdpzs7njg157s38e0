@@ -696,6 +696,26 @@ async function cancelLimit(){
   catch(e){alert('Ошибка: '+e.message);}
   lock(false);load();
 }
+// позиция есть на бирже, но не в журнале: стоп, тейк и трейлинг по правилам Системы 2, позиция не закрывается
+async function adoptPos(){
+  lock(true);
+  try{
+    const p=await api('/api/adopt/prepare',await gather());if(!p.ok)throw new Error(p.error);const P=p.plan;
+    if(!confirm(`Взять под управление ${P.side} ${P.qty} BTC от ${f(P.entry,1)} (позиция не закрывается).\n\n`+
+      (P.stop?`Стоп ${f(P.stop,1)} (1 ATR = ${f(P.atr,1)})\n`:'Стоп не ставится: цена уже прошла точку включения трейлинга\n')+
+      `Тейк ${f(P.tp,1)} (+${f(P.target_usd,2)}$ = 50% капитала $${f(P.capital,2)})\n`+
+      `Трейлинг: ${P.act_passed?'включается сразу':'включится при '+f(P.activatePrice,1)}, отставание ${f(P.callbackRate,1)}%\n\n`+
+      `Если вы уже поставили ордера вручную в Binance — нажмите «Отмена» и сначала снимите их, иначе будут дубли.\n\nПоставить?`)){lock(false);return;}
+    let sr=null;
+    if(p.stopReq){sr=await send(p.stopReq);if(bad(sr))throw new Error('стоп не выставился: '+bmsg(sr)+'. Ничего не поставлено и не записано — поставьте стоп вручную в Binance.');}
+    const tr=await send(p.tpReq),tl=await send(p.trailReq);
+    const c=await api('/api/adopt/commit',{ids:[sr?sr.body.algoId:null,bad(tr)?null:tr.body.algoId,bad(tl)?null:tl.body.algoId]});if(!c.ok)throw new Error(c.error);
+    alert('Позиция под управлением Системы 2.'+(sr?`\nСтоп ${f(P.stop,1)} на бирже.`:'')+
+      (bad(tr)?`\nТейк не выставился: ${bmsg(tr)}.`:`\nТейк ${f(P.tp,1)} на бирже.`)+
+      (bad(tl)?`\nТрейлинг не выставился: ${bmsg(tl)}.`:`\nТрейлинг на бирже.`)+'\n\nПроверьте Binance → «Открытые ордера» → «Условные».');
+  }catch(e){alert('Ошибка: '+e.message);}
+  lock(false);load();
+}
 async function closePos(){
   if(!confirm('Закрыть позицию по рынку и снять стоп/тейк?'))return;lock(true);
   try{const p=await api('/api/close/prepare',{symbolInfo:INFO,amt:S.account&&S.account.pos?S.account.pos.amt:0});if(!p.ok)throw new Error(p.error);
@@ -833,8 +853,8 @@ function render(){
       ${sl?'':P2&&P2.stop_removed?'<div class="note">Трейлинг включён — стоп снят, позицию ведёт трейлинг с отставанием от цены.</div>':'<div class="alert">На бирже нет стопа — позиция не защищена.</div>'}
       ${P2&&!tr&&sl?'<div class="note">Трейлинга на бирже нет — позицию держат стоп и тейк.</div>':''}
       ${TR?trailRules(TR,P2,dir,ps.entry,tpP,stopP):''}
-      <button class="ghost" id="closeBtn">Закрыть по рынку</button>`;
-    $('closeBtn').onclick=closePos;
+      ${!P2&&S.system===2?'<button id="adoptBtn">Взять позицию под управление</button> ':''}<button class="ghost" id="closeBtn">Закрыть по рынку</button>`;
+    $('closeBtn').onclick=closePos;if($('adoptBtn'))$('adoptBtn').onclick=adoptPos;
   } else if(s.pending&&sys2){
     $('pos').innerHTML='<div class="muted">Сделка открывается…</div>';
   } else if(s.pending){
