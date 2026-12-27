@@ -137,7 +137,7 @@ function trailRules(TR,P2,dir,entry,tpP,stopP){
     <ol style="margin:8px 0 8px 18px;padding:0">
     <li>При входе стоят стоп ${stopP?f(stopP,1):''} и тейк ${tpP?f(tpP,1):''} (+${P2.target_pct||50}% капитала). Тейк не двигается.</li>
     <li>Когда марк-цена дойдёт до <b>${f(TR.act,1)}</b> (+${S.rules&&S.rules.system2?S.rules.system2.trail_activate_pct:7}% капитала), Binance включает трейлинг, а система снимает стоп.${TR.on?' <span class="pos">— уже произошло.</span>':''}</li>
-    <li>Дальше уровень срабатывания стоит на <b>${cbp}%</b> от лучшей цены (≈ $${f(move(from),0)} по цене, ≈ ${S.rules&&S.rules.system2?S.rules.system2.trail_callback_pct:5}% капитала).</li>
+    <li>Дальше уровень срабатывания стоит на <b>${cbp}%</b> от лучшей цены (≈ $${f(move(from),0)} по цене, ≈ ${S.rules&&S.rules.system2?S.rules.system2.trail_callback_pct:2}% капитала).</li>
     <li>Если цена ${sd} ниже прежней лучшей — уровень сдвигается вслед за ней. Если цена идёт ${back} — уровень стоит на месте, назад не отходит.</li>
     <li>Цена откатится ${back} на ${cbp}% от лучшей → позиция закрывается по рынку.</li>
     <li>Цена дойдёт до тейка ${tpP?f(tpP,1):''} → закрытие с целью. Обратный сигнал Системы 2 → закрытие по рынку сразу.</li></ol>
@@ -400,7 +400,7 @@ function macdArr(C,fa,sl,sg){
 function backtest2(K,o){
   const H=K.map(x=>+x[2]),L=K.map(x=>+x[3]),C=K.map(x=>+x[4]),V=K.map(x=>+x[5]);
   const h=macdArr(C,o.fa,o.sl,o.sg),A=atrArr(H,L,C,14),FEE=0.0005,LEV=100;
-  // o.step==='live' — выход как в торговле: тейк +цель, трейлинг Binance с +7% депозита с откатом 5% депозита, обратный сигнал закрывает по закрытию свечи
+  // o.step==='live' — выход как в торговле: тейк +цель, трейлинг Binance с +7% депозита с откатом 2% депозита, обратный сигнал закрывает по закрытию свечи
   const LIVE=o.step==='live',ST=LIVE?10:(o.step||10);let rv=0,tg=0,tr=0,D=50,peak=50,dd=0,minD=50,trades=0,wins=0,streak=0,maxS=0,i=Math.max(o.sl+o.sg+2,22);
   const vAvg=k=>{let s=0;for(let j=k-20;j<k;j++)s+=V[j];return s/20;};
   const sigAt=j=>{
@@ -422,8 +422,8 @@ function backtest2(K,o){
     let q=risk/d;q=Math.min(q,D*LEV/entry);
     const pnlAt=p=>side*(p-entry)*q;
     let stopP=entry-side*d,lock=null,out=null,k,next=null;
-    // трейлинг Binance: включается при +7% депозита, откат 5% депозита в % от цены включения (0,1–10%, шаг 0,1%)
-    const actP=entry+side*0.07*D/q;let cbp=(0.05*D/q)/actP;cbp=Math.min(0.10,Math.max(0.001,Math.round(cbp*1000)/1000));
+    // трейлинг Binance: включается при +7% депозита, откат 2% депозита в % от цены включения (0,1–10%, шаг 0,1%)
+    const actP=entry+side*0.07*D/q;let cbp=(0.02*D/q)/actP;cbp=Math.min(0.10,Math.max(0.001,Math.round(cbp*1000)/1000));
     let act=false,pk=0,trail=null;
     for(k=i+1;k<C.length;k++){
       const worst=side>0?L[k]:H[k],best=side>0?H[k]:L[k];
@@ -483,7 +483,7 @@ async function copyResults(){
   catch(e){const ta=document.createElement('textarea');ta.value=text;document.body.appendChild(ta);ta.select();try{document.execCommand('copy');}catch(e2){}ta.remove();}
   $('copyInfo').textContent=`Скопировано: ${N} строк`;
 }
-const exitTxt=x=>x.step==='live'?'как в торговле: трейлинг +7% / откат 5%, обратный сигнал':`+${x.step}% / −${x.step/2}%`;
+const exitTxt=x=>x.step==='live'?'как в торговле: трейлинг +7% / откат 2%, обратный сигнал':`+${x.step}% / −${x.step/2}%`;
 function renderSys2(){
   VIEW2='sys2';$('flt').style.display='';$('copyInfo').textContent='';
   const F=getF(),rows=LAST2.rows.filter(x=>okF(x,2,x,F)),rows1=LAST2.rows1.slice().sort((a,b)=>b.eq-a.eq).filter(x=>okF(x,1,x,F));
@@ -496,7 +496,7 @@ function renderSys2(){
   $('bt').innerHTML=`<div class="muted">Под фильтры подходит: Система 2 — ${rows.length} из ${LAST2.rows.length}, Система 1 — ${rows1.length} из ${LAST2.rows1.length}</div>
       <table data-copy="${T2}">${head}<tbody>${rows.slice(0,25).map(tr).join('')}</tbody></table>${rows.length?'':none}
       ${rows.length>25?`<details style="margin-top:8px"><summary style="cursor:pointer">Показать все ${rows.length} вариантов</summary><table data-copy="${T2}" data-cont="1">${head}<tbody>${rows.slice(25).map(tr).join('')}</tbody></table></details>`:''}
-      <div class="muted" style="margin-top:8px">«Выход: как в торговле» — правила реального счёта: тейк на цели, при +7% депозита включается трейлинг с откатом 5% депозита и стоп снимается, обратный сигнал закрывает сделку по закрытию свечи (дальше можно войти в обратную сторону); «обр.» — сколько сделок закрыто обратным сигналом. Остальные варианты — прежние шаги подтяжки. Правила в деньгах: цель — +X% к депозиту; первый стоп — 15% от цели (5 неудач ≈ 75% цели); при +10% к депозиту стоп переносится на +5%, дальше каждые +10% подтягивают стоп ещё на 10%. Плечо не больше 100x, комиссия 0,05% на вход и выход. Стакан в истории недоступен, поэтому перенос тейк-профита по стакану здесь не проверяется. 1m — только 10 дней (иначе слишком много данных). «Шаг подтяжки +10% / −5%» — при каждых +10% к депозиту стоп поднимается и отстаёт на 5%. «До цели» — сколько сделок закрылись по цели, «По подтяжке» — сколько закрылись подтянутым стопом.</div>
+      <div class="muted" style="margin-top:8px">«Выход: как в торговле» — правила реального счёта: тейк на цели, при +7% депозита включается трейлинг с откатом 2% депозита и стоп снимается, обратный сигнал закрывает сделку по закрытию свечи (дальше можно войти в обратную сторону); «обр.» — сколько сделок закрыто обратным сигналом. Остальные варианты — прежние шаги подтяжки. Правила в деньгах: цель — +X% к депозиту; первый стоп — 15% от цели (5 неудач ≈ 75% цели); при +10% к депозиту стоп переносится на +5%, дальше каждые +10% подтягивают стоп ещё на 10%. Плечо не больше 100x, комиссия 0,05% на вход и выход. Стакан в истории недоступен, поэтому перенос тейк-профита по стакану здесь не проверяется. 1m — только 10 дней (иначе слишком много данных). «Шаг подтяжки +10% / −5%» — при каждых +10% к депозиту стоп поднимается и отстаёт на 5%. «До цели» — сколько сделок закрылись по цели, «По подтяжке» — сколько закрылись подтянутым стопом.</div>
       <h3 style="margin-top:18px">Система 1 на тех же днях (риск 10%, база + прибыль серии, старт $50)</h3>
       <table data-copy="${T1}">${head1}<tbody>${rows1.slice(0,15).map(tr1).join('')}</tbody></table>${rows1.length?'':none}
       ${rows1.length>15?`<details style="margin-top:8px"><summary style="cursor:pointer">Показать все ${rows1.length} вариантов</summary><table data-copy="${T1}" data-cont="1">${head1}<tbody>${rows1.slice(15).map(tr1).join('')}</tbody></table></details>`:''}`;
