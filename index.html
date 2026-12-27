@@ -169,6 +169,7 @@ function drawChart2(s){
     lv=[['Вход',ps.entry,ACC],sl?['Стоп',sl.trigger,DN]:null,tp?['Тейк',tp.trigger,UP]:null,
       TR?(TR.on?['Закрытие ≈',TR.trig,DN]:['Трейлинг с',TR.act,WARN]):null].filter(a=>a&&Number.isFinite(+a[1]));
   } else lv=p?[['Вход',p.entry,ACC],['Стоп',p.stop,DN],['Тейк',p.tp,UP],['Трейлинг',p.activatePrice,WARN]].filter(a=>Number.isFinite(+a[1])):[];
+  {const cur=+s.price||cs[cs.length-1].c;if(Number.isFinite(cur))lv.push(['Цена',cur,V('--ink')]);} // текущий уровень
   let lo=Math.min(...cs.map(a=>a.l)),hi=Math.max(...cs.map(a=>a.h));for(const a of lv){lo=Math.min(lo,+a[1]);hi=Math.max(hi,+a[1]);}
   const pd=(hi-lo)*0.04||1;lo-=pd;hi+=pd;const py=v=>P.y1-(v-lo)/(hi-lo)*(P.y1-P.y0);
   x.font='11px system-ui,sans-serif';x.textBaseline='middle';x.lineWidth=1;
